@@ -1,0 +1,19 @@
+# Plugin binaries
+/packer-plugin-pantech
+/packer-plugin-pantech_*
+dist/
+.docs/
+
+# Packer working files
+crash.log
+packer_cache/
+manifest.json
+*.pem
+*.auto.pkrvars.hcl
+*.pkrvars.hcl
+
+# Editors and OS files
+.DS_Store
+.idea/
+.vscode/
+*.swp

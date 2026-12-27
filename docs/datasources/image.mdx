@@ -1,0 +1,47 @@
+---
+description: >
+  The pantech-image data source looks up a Pantech image by id, name or slug.
+page_title: Pantech Image - Data Sources
+nav_title: Image
+---
+
+# Pantech Image Data Source
+
+Type: `pantech-image`
+
+The `pantech-image` data source looks up one image: a catalogue image by `slug`, one of your custom images by
+`name`, or any image by `id`. Only images that can launch servers are returned (custom images that are still being
+made, failed or deleted are skipped). Use it to start a build from an earlier one.
+
+## Configuration Reference
+
+### Required
+
+@include 'common/AccessConfig-required.mdx'
+
+### Optional
+
+@include 'common/AccessConfig-not-required.mdx'
+
+@include 'datasource/image/Config-not-required.mdx'
+
+## Output
+
+@include 'datasource/image/DatasourceOutput.mdx'
+
+## Example
+
+```hcl
+data "pantech-image" "base" {
+  name        = "web-base"
+  visibility  = "private"
+  most_recent = true
+}
+
+source "pantech" "app" {
+  plan_slug    = "starter"
+  image_id     = data.pantech-image.base.id
+  ssh_username = "ubuntu"
+  image_name   = "app-${formatdate("YYYYMMDD-hhmm", timestamp())}"
+}
+```

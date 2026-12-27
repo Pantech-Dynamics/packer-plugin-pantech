@@ -1,0 +1,9 @@
+<!-- Code generated from the comments of the AccessConfig struct in common/access_config.go; DO NOT EDIT MANUALLY -->
+
+- `api_key` (string) - A Pantech API key (`PAN_...`). Defaults to the `PANTECH_API_KEY`
+  environment variable, which keeps the key out of templates. Treat it as
+  sensitive: declare the variable that holds it with `sensitive = true`.
+  The key is never written to logs. Building an image needs a key with
+  the **Read and write** scope; the data source needs only **Read only**.
+
+<!-- End of code generated from the comments of the AccessConfig struct in common/access_config.go; -->

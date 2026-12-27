@@ -1,0 +1,89 @@
+<!-- Code generated from the comments of the Config struct in builder/pantech/config.go; DO NOT EDIT MANUALLY -->
+
+- `image_slug` (string) - The catalogue image to start from, such as `ubuntu-24-04`. Set either
+  `image_slug` or `image_id`.
+
+- `image_id` (string) - An image id to start from instead of `image_slug`: a catalogue image's
+  `img_...` id or one of your custom images (`cimg_...`), for example to
+  layer a build on top of an earlier one. A custom image builds only in
+  the region it was made in.
+
+- `region` (string) - The region to build in, such as `af-abj`. Defaults to the platform's
+  region. The custom image is made in the region the build server ran in.
+
+- `subnet_id` (string) - Build inside one of your VPC subnets instead of on a standard server
+  with its own public address. The server then has a private address
+  only, so the builder attaches a temporary public IP to reach it over
+  SSH (see `use_private_ip`).
+
+- `network_id` (string) - The subnet's VPC. Optional with `subnet_id`; looked up when not set.
+
+- `use_private_ip` (bool) - Connect to the build server's private address instead of attaching a
+  temporary public IP. Only with `subnet_id`, and only when Packer runs
+  somewhere that can reach the subnet (for example through
+  `ssh_bastion_host`, or from a server in the same VPC).
+
+- `security_group_id` (string) - An existing security group to attach to a standard build server. When
+  not set, the builder creates a temporary group that allows SSH only
+  from `temporary_security_group_source_cidrs`, and deletes it at the end.
+
+- `temporary_security_group_source_cidrs` ([]string) - IPv4 ranges allowed to reach the build server's SSH port, such as
+  `["203.0.113.10/32"]`. Used for the temporary security group and the
+  temporary subnet firewall rule. Set this to the address Packer connects
+  from. When neither this nor `source_ip_lookup_url` is set, the
+  temporary security group allows SSH from anywhere (`0.0.0.0/0`) for
+  the length of the build, and no temporary subnet firewall rule is made.
+
+- `source_ip_lookup_url` (string) - An HTTPS address that answers with the caller's public IPv4 address as
+  plain text. When set (and `temporary_security_group_source_cidrs` is
+  not), the builder asks it for Packer's public address and allows SSH
+  from that address only. Redirects are not followed and the answer must
+  be a single public IPv4 address.
+
+- `skip_temporary_security_group` (bool) - Do not create a temporary security group. The build server then uses
+  `security_group_id`, or your organization's default group, which must
+  allow SSH from Packer.
+
+- `skip_temporary_firewall_rule` (bool) - Do not add a temporary rule to the subnet's firewall when building in
+  a subnet. The subnet's firewall must then already allow SSH from Packer.
+
+- `instance_name` (string) - The build server's name. Defaults to `packer-<timestamp>-<random>`.
+  Lowercase letters, digits and hyphens, starting and ending with a
+  letter or digit.
+
+- `user_data` (string) - cloud-init user data for the build server's first boot: the text
+  itself (not base64), at most 10 KiB, starting with `#cloud-config`,
+  `#!`, `#cloud-boothook`, `## template: jinja` or
+  `Content-Type: multipart/mixed`. Treated as sensitive: never logged.
+
+- `user_data_file` (string) - A file to read `user_data` from. Not with `user_data`.
+
+- `instance_tags` (map[string]string) - Tags (string keys and values) for the build server. The builder adds
+  `managed-by = "packer"` unless you set that key.
+
+- `agent_enabled` (bool) - Install the Pantech agent on the build server. Defaults to `false`.
+  Servers launched from the image enrol their own agent identity.
+
+- `ssh_key_id` (string) - Use an SSH key already registered in your organization instead of a
+  temporary one. Needs `ssh_private_key_file` (or `ssh_agent_auth`)
+  with the matching private key. Without it, the builder registers a
+  temporary key for the build and removes it at the end.
+
+- `image_name` (string) - The custom image's name, 1 to 64 characters. Defaults to
+  `packer-{{timestamp}}`. Template functions are allowed.
+
+- `skip_create_image` (bool) - Run the build and the provisioners but do not make an image. Useful to
+  test a template. No artifact is produced.
+
+- `create_timeout` (duration string | ex: "1h5m2s") - How long to wait for the build server's order to be provisioned and the
+  server to be running. Defaults to `20m`.
+
+- `stop_timeout` (duration string | ex: "1h5m2s") - How long to wait for the server to stop. Defaults to `15m` (a new
+  server cannot be stopped during its first 5 minutes).
+
+- `image_timeout` (duration string | ex: "1h5m2s") - How long to wait for the image to become available. Defaults to `60m`.
+
+- `cleanup_timeout` (duration string | ex: "1h5m2s") - How long to keep trying to delete each temporary resource at the end
+  of the build. Defaults to `15m`.
+
+<!-- End of code generated from the comments of the Config struct in builder/pantech/config.go; -->

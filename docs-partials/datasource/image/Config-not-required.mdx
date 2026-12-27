@@ -1,0 +1,16 @@
+<!-- Code generated from the comments of the Config struct in datasource/image/data.go; DO NOT EDIT MANUALLY -->
+
+- `id` (string) - The image's id (`img_...` or `cimg_...`).
+
+- `name` (string) - The image's exact name, such as the `image_name` of an earlier build.
+
+- `slug` (string) - A catalogue image's slug, such as `ubuntu-24-04`.
+
+- `visibility` (string) - Which images to search: `private` (your custom images), `public` (the
+  catalogue) or `all`. Defaults to `all`.
+
+- `zone` (string) - Only images that can launch servers in this zone, such as `af-abj-1`.
+
+- `most_recent` (bool) - When several images match `name`, use the newest instead of failing.
+
+<!-- End of code generated from the comments of the Config struct in datasource/image/data.go; -->

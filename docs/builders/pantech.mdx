@@ -1,0 +1,155 @@
+---
+description: >
+  The pantech builder makes Pantech custom images. It starts a temporary server, runs your provisioners over SSH,
+  stops the server and saves its disk as a private image.
+page_title: Pantech - Builders
+nav_title: Pantech
+---
+
+# Pantech Builder
+
+Type: `pantech`
+Artifact BuilderId: `pantech.builder`
+
+The `pantech` builder makes a [Pantech](https://pantechdynamics.com) custom image. It:
+
+1. registers a temporary SSH key (or uses `ssh_key_id`);
+2. creates a temporary security group that allows SSH only from Packer's address (standard servers), or a temporary
+   subnet firewall rule and a temporary public IP (servers in a VPC subnet);
+3. orders a temporary server from `image_slug` or `image_id`, with optional cloud-init `user_data`, and waits for it
+   to run;
+4. connects over SSH and runs your provisioners;
+5. stops the server and saves its disk as a custom image named `image_name`, and waits for it to be available;
+6. deletes the temporary server, public IP, firewall rule, security group and SSH key. Clean-up also runs when the
+   build fails or is cancelled; a partially made image is deleted too.
+
+The artifact is the image's id (`cimg_...`). Launch servers from it with `image_id`, in the region it was made in.
+
+~> **Note:** Pantech custom images are Linux only, so the builder supports the `ssh` communicator (and `none`).
+A build places a paid order for the temporary server; it is billed like any other server until the build deletes it.
+Custom images must be enabled for your organization.
+
+## Configuration Reference
+
+### Required
+
+@include 'common/AccessConfig-required.mdx'
+
+@include 'builder/pantech/Config-required.mdx'
+
+One of `image_slug` or `image_id` is also required, and `ssh_username` (for example `ubuntu` on Ubuntu images).
+
+### Optional
+
+@include 'common/AccessConfig-not-required.mdx'
+
+@include 'builder/pantech/Config-not-required.mdx'
+
+### Communicator
+
+The builder connects over SSH. A temporary `ed25519` key is made for each build unless you set
+`ssh_private_key_file` (its public key is registered for the build) or `ssh_key_id` with the matching private key.
+Pantech images accept SSH keys only, so `ssh_password` is ignored. To remove the build key from the image, set
+`ssh_clear_authorized_keys = true`.
+
+@include 'packer-plugin-sdk/communicator/SSH-not-required.mdx'
+
+## Network access during the build
+
+Packer must reach the build server's SSH port.
+
+- **Standard servers** (no `subnet_id`): the builder creates a temporary security group that allows SSH from
+  `temporary_security_group_source_cidrs`. Set it to the address Packer connects from, or set `source_ip_lookup_url`
+  to an HTTPS service that returns your public IPv4 address. With neither, the group allows SSH from anywhere for the
+  length of the build (the key is unique to the build and password login is off), and Packer prints a warning.
+  Use `security_group_id` to bring your own group instead.
+- **Servers in a VPC subnet** (`subnet_id`): the builder adds a temporary allow rule for SSH from
+  `temporary_security_group_source_cidrs` to the subnet's firewall, using the lowest free rule number so it is
+  evaluated first, and attaches a temporary public IP. It never opens a subnet to `0.0.0.0/0`: without explicit
+  ranges no rule is added and the subnet's firewall must already allow SSH from Packer. With `use_private_ip`,
+  Packer connects to the private address (from inside the VPC, or through `ssh_bastion_host`).
+
+## Before you save an image
+
+The image keeps everything on the disk. Remove secrets, shell history, SSH host keys and the machine id at the end of
+the build so every server launched from the image gets its own:
+
+```hcl
+provisioner "shell" {
+  inline = [
+    "sudo cloud-init clean --logs --seed",
+    "sudo rm -f /etc/ssh/ssh_host_*",
+    "sudo truncate -s 0 /etc/machine-id",
+    "rm -f ~/.bash_history",
+  ]
+}
+```
+
+A server launched from a custom image gets a fresh Pantech agent identity on its first boot.
+
+## Basic example
+
+```hcl
+packer {
+  required_plugins {
+    pantech = {
+      version = ">= 0.1.0"
+      source  = "github.com/Pantech-Dynamics/pantech"
+    }
+  }
+}
+
+variable "my_ip" {
+  type        = string
+  description = "The public IPv4 address Packer connects from."
+}
+
+source "pantech" "web" {
+  plan_slug    = "starter"
+  image_slug   = "ubuntu-24-04"
+  region       = "af-abj"
+  ssh_username = "ubuntu"
+  image_name   = "web-${formatdate("YYYYMMDD-hhmm", timestamp())}"
+
+  temporary_security_group_source_cidrs = ["${var.my_ip}/32"]
+  ssh_clear_authorized_keys             = true
+
+  user_data = <<-EOT
+    #cloud-config
+    package_update: true
+  EOT
+}
+
+build {
+  sources = ["source.pantech.web"]
+
+  provisioner "shell" {
+    inline = [
+      "sudo apt-get install -y nginx",
+      "sudo systemctl enable nginx",
+    ]
+  }
+}
+```
+
+Run it with your key in the environment:
+
+```sh
+$ export PANTECH_API_KEY=PAN_...
+$ packer init .
+$ packer build -var "my_ip=203.0.113.10" .
+```
+
+## Artifact
+
+The artifact's id is the image id. Its `generated_data` holds `InstanceID`, `InstanceName`, `SourceImage`,
+`SourceImageID`, `Region` and `Zone`, which you can use in post-processors:
+
+```hcl
+post-processor "manifest" {
+  output = "manifest.json"
+}
+```
+
+The artifact also carries HCP Packer registry metadata (provider `pantech`, the image id, the zone as the region,
+and the source image id).

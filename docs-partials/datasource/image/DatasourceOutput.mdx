@@ -1,0 +1,26 @@
+<!-- Code generated from the comments of the DatasourceOutput struct in datasource/image/data.go; DO NOT EDIT MANUALLY -->
+
+- `id` (string) - The image's id. Pass it to the builder's `image_id`, or to an
+  instance's `image_id` to launch servers from it.
+
+- `name` (string) - The image's name.
+
+- `slug` (string) - The catalogue slug (empty for custom images).
+
+- `visibility` (string) - `public` (catalogue) or `private` (your custom image).
+
+- `os_family` (string) - `linux` or `windows`.
+
+- `zones` ([]string) - The zones the image can launch servers in.
+
+- `status` (string) - For custom images, `available`; empty for catalogue images.
+
+- `min_disk_gb` (int64) - The smallest plan disk, in GB, that holds the image (custom images).
+
+- `size_bytes` (int64) - The stored size in bytes (custom images).
+
+- `source_image_id` (string) - The catalogue image a custom image was made from.
+
+- `created_at` (string) - When the image was made (RFC 3339), for custom images.
+
+<!-- End of code generated from the comments of the DatasourceOutput struct in datasource/image/data.go; -->
