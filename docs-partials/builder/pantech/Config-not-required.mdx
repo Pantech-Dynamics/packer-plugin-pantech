@@ -30,15 +30,26 @@
 - `temporary_security_group_source_cidrs` ([]string) - IPv4 ranges allowed to reach the build server's SSH port, such as
   `["203.0.113.10/32"]`. Used for the temporary security group and the
   temporary subnet firewall rule. Set this to the address Packer connects
-  from. When neither this nor `source_ip_lookup_url` is set, the
-  temporary security group allows SSH from anywhere (`0.0.0.0/0`) for
-  the length of the build, and no temporary subnet firewall rule is made.
+  from: on a CI runner, its public egress address or range. For a
+  standard server, set this or `source_ip_lookup_url`: with neither, the
+  build refuses to start rather than open SSH to the whole internet
+  (see `temporary_security_group_allow_any`). In a subnet, without it no
+  temporary firewall rule is made.
 
 - `source_ip_lookup_url` (string) - An HTTPS address that answers with the caller's public IPv4 address as
   plain text. When set (and `temporary_security_group_source_cidrs` is
   not), the builder asks it for Packer's public address and allows SSH
   from that address only. Redirects are not followed and the answer must
   be a single public IPv4 address.
+
+- `temporary_security_group_allow_any` (bool) - Let the temporary security group allow SSH from any address
+  (`0.0.0.0/0`) for the length of the build. Not recommended: a server
+  with SSH open to the internet is found by automated scanners within
+  minutes and gets password and exploit attempts for as long as it is
+  up. Needed only when neither `temporary_security_group_source_cidrs`
+  nor `source_ip_lookup_url` can be used, or to list `0.0.0.0/0` in
+  `temporary_security_group_source_cidrs`. Defaults to `false`: without
+  a source range the build refuses to start.
 
 - `skip_temporary_security_group` (bool) - Do not create a temporary security group. The build server then uses
   `security_group_id`, or your organization's default group, which must

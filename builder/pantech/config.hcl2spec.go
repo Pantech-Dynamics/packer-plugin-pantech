@@ -81,6 +81,7 @@ type FlatConfig struct {
 	SecurityGroupID                   *string           `mapstructure:"security_group_id" required:"false" cty:"security_group_id" hcl:"security_group_id"`
 	TemporarySecurityGroupSourceCIDRs []string          `mapstructure:"temporary_security_group_source_cidrs" required:"false" cty:"temporary_security_group_source_cidrs" hcl:"temporary_security_group_source_cidrs"`
 	SourceIPLookupURL                 *string           `mapstructure:"source_ip_lookup_url" required:"false" cty:"source_ip_lookup_url" hcl:"source_ip_lookup_url"`
+	TemporarySecurityGroupAllowAny    *bool             `mapstructure:"temporary_security_group_allow_any" required:"false" cty:"temporary_security_group_allow_any" hcl:"temporary_security_group_allow_any"`
 	SkipTemporarySecurityGroup        *bool             `mapstructure:"skip_temporary_security_group" required:"false" cty:"skip_temporary_security_group" hcl:"skip_temporary_security_group"`
 	SkipTemporaryFirewallRule         *bool             `mapstructure:"skip_temporary_firewall_rule" required:"false" cty:"skip_temporary_firewall_rule" hcl:"skip_temporary_firewall_rule"`
 	InstanceName                      *string           `mapstructure:"instance_name" required:"false" cty:"instance_name" hcl:"instance_name"`
@@ -180,6 +181,7 @@ func (*FlatConfig) HCL2Spec() map[string]hcldec.Spec {
 		"security_group_id":                     &hcldec.AttrSpec{Name: "security_group_id", Type: cty.String, Required: false},
 		"temporary_security_group_source_cidrs": &hcldec.AttrSpec{Name: "temporary_security_group_source_cidrs", Type: cty.List(cty.String), Required: false},
 		"source_ip_lookup_url":                  &hcldec.AttrSpec{Name: "source_ip_lookup_url", Type: cty.String, Required: false},
+		"temporary_security_group_allow_any":    &hcldec.AttrSpec{Name: "temporary_security_group_allow_any", Type: cty.Bool, Required: false},
 		"skip_temporary_security_group":         &hcldec.AttrSpec{Name: "skip_temporary_security_group", Type: cty.Bool, Required: false},
 		"skip_temporary_firewall_rule":          &hcldec.AttrSpec{Name: "skip_temporary_firewall_rule", Type: cty.Bool, Required: false},
 		"instance_name":                         &hcldec.AttrSpec{Name: "instance_name", Type: cty.String, Required: false},

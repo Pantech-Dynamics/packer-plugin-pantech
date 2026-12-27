@@ -16,7 +16,9 @@ import (
 
 // stepSourceCIDRs decides which addresses may reach the build server's SSH
 // port: the configured ranges, else Packer's own public address from
-// source_ip_lookup_url, else anywhere (standard servers only; see Prepare).
+// source_ip_lookup_url, else anywhere, which a standard server's temporary
+// security group allows only with temporary_security_group_allow_any (see
+// Prepare).
 type stepSourceCIDRs struct {
 	// httpClient is replaced in tests.
 	httpClient *http.Client
@@ -43,6 +45,11 @@ func (s *stepSourceCIDRs) Run(ctx context.Context, state multistep.StateBag) mul
 		state.Put(stateSourceCIDRs, []string{ip + "/32"})
 		state.Put(stateSourceExplicit, true)
 	default:
+		// Prepare refuses this already; checked again so no path opens SSH
+		// to every address without temporary_security_group_allow_any.
+		if cfg.createsTemporarySecurityGroup() && !cfg.TemporarySecurityGroupAllowAny {
+			return halt(state, errSSHOpenToAnywhere(false))
+		}
 		state.Put(stateSourceCIDRs, []string{"0.0.0.0/0"})
 		state.Put(stateSourceExplicit, false)
 	}
@@ -63,8 +70,8 @@ func lookupHTTPClient() *http.Client {
 	}
 }
 
-// lookupPublicIPv4 asks an "what is my address" service for Packer's public
-// IPv4 address. The answer must be one public IPv4 address.
+// lookupPublicIPv4 asks an HTTPS endpoint that echoes the caller's address
+// for Packer's public IPv4 address. The answer must be one public IPv4 address.
 func lookupPublicIPv4(ctx context.Context, hc *http.Client, url string) (string, error) {
 	if !strings.HasPrefix(url, "https://") {
 		return "", errors.New("source_ip_lookup_url must use https")

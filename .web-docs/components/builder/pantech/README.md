@@ -91,15 +91,26 @@ One of `image_slug` or `image_id` is also required, and `ssh_username` (for exam
 - `temporary_security_group_source_cidrs` ([]string) - IPv4 ranges allowed to reach the build server's SSH port, such as
   `["203.0.113.10/32"]`. Used for the temporary security group and the
   temporary subnet firewall rule. Set this to the address Packer connects
-  from. When neither this nor `source_ip_lookup_url` is set, the
-  temporary security group allows SSH from anywhere (`0.0.0.0/0`) for
-  the length of the build, and no temporary subnet firewall rule is made.
+  from: on a CI runner, its public egress address or range. For a
+  standard server, set this or `source_ip_lookup_url`: with neither, the
+  build refuses to start rather than open SSH to the whole internet
+  (see `temporary_security_group_allow_any`). In a subnet, without it no
+  temporary firewall rule is made.
 
 - `source_ip_lookup_url` (string) - An HTTPS address that answers with the caller's public IPv4 address as
   plain text. When set (and `temporary_security_group_source_cidrs` is
   not), the builder asks it for Packer's public address and allows SSH
   from that address only. Redirects are not followed and the answer must
   be a single public IPv4 address.
+
+- `temporary_security_group_allow_any` (bool) - Let the temporary security group allow SSH from any address
+  (`0.0.0.0/0`) for the length of the build. Not recommended: a server
+  with SSH open to the internet is found by automated scanners within
+  minutes and gets password and exploit attempts for as long as it is
+  up. Needed only when neither `temporary_security_group_source_cidrs`
+  nor `source_ip_lookup_url` can be used, or to list `0.0.0.0/0` in
+  `temporary_security_group_source_cidrs`. Defaults to `false`: without
+  a source range the build refuses to start.
 
 - `skip_temporary_security_group` (bool) - Do not create a temporary security group. The build server then uses
   `security_group_id`, or your organization's default group, which must
@@ -267,18 +278,104 @@ Pantech images accept SSH keys only, so `ssh_password` is ignored. To remove the
 
 ## Network access during the build
 
-Packer must reach the build server's SSH port.
+Packer must reach the build server's SSH port while it runs your provisioners.
 
-- **Standard servers** (no `subnet_id`): the builder creates a temporary security group that allows SSH from
-  `temporary_security_group_source_cidrs`. Set it to the address Packer connects from, or set `source_ip_lookup_url`
-  to an HTTPS service that returns your public IPv4 address. With neither, the group allows SSH from anywhere for the
-  length of the build (the key is unique to the build and password login is off), and Packer prints a warning.
-  Use `security_group_id` to bring your own group instead.
-- **Servers in a VPC subnet** (`subnet_id`): the builder adds a temporary allow rule for SSH from
-  `temporary_security_group_source_cidrs` to the subnet's firewall, using the lowest free rule number so it is
-  evaluated first, and attaches a temporary public IP. It never opens a subnet to `0.0.0.0/0`: without explicit
-  ranges no rule is added and the subnet's firewall must already allow SSH from Packer. With `use_private_ip`,
-  Packer connects to the private address (from inside the VPC, or through `ssh_bastion_host`).
+### Why the builder refuses SSH open to everyone
+
+A server whose SSH port is open to the whole internet (`0.0.0.0/0`) is found by automated scanners within minutes of
+starting, and from then on it receives a steady stream of login and exploit attempts for as long as it is up. The
+build key is unique to the build and password login is off, but an image build can take a long time, and whatever is
+installed on the server while it builds ends up in your image. The safe default is to let only the machine that runs
+Packer connect.
+
+So for a **standard server** (no `subnet_id`), the builder creates a temporary security group that allows SSH only from
+the addresses you name, and deletes it when the build ends. If you name none, the build **refuses to start**, before
+anything is created or charged, with this error:
+
+```text
+refusing to open SSH on the build server to the whole internet: neither temporary_security_group_source_cidrs nor
+source_ip_lookup_url is set. Fix it with one of these, safest first: ...
+```
+
+The same refusal applies if `temporary_security_group_source_cidrs` lists `0.0.0.0/0`. Nothing is refused when the
+builder opens nothing itself: with `security_group_id` (your own group), `skip_temporary_security_group`, or
+`communicator = "none"`, the group you use must already allow SSH from Packer.
+
+### How to fix it (safest first)
+
+**1. Name the address Packer connects from (recommended).** Use your public IPv4 address as a `/32`:
+
+```hcl
+variable "my_ip" {
+  type        = string
+  description = "The public IPv4 address Packer connects from."
+}
+
+source "pantech" "web" {
+  # ...
+  temporary_security_group_source_cidrs = ["${var.my_ip}/32"]
+}
+```
+
+```sh
+$ packer build -var "my_ip=203.0.113.10" .
+```
+
+On a CI runner, use the runner's public egress address or range. Hosted runners usually publish theirs; self-hosted
+runners behind a NAT gateway leave from the gateway's address. Pass it in from the pipeline so it is never hard-coded:
+
+```hcl
+variable "runner_cidrs" {
+  type        = list(string)
+  description = "Public IPv4 ranges the CI runner connects from, such as [\"198.51.100.0/28\"]."
+}
+
+source "pantech" "web" {
+  # ...
+  temporary_security_group_source_cidrs = var.runner_cidrs
+}
+```
+
+```sh
+$ packer build -var 'runner_cidrs=["198.51.100.0/28"]' .
+```
+
+Up to 10 IPv4 ranges are accepted. Ranges must not have host bits set (`203.0.113.0/24`, not `203.0.113.10/24`).
+
+**2. Let the builder look up your address.** Set `source_ip_lookup_url` to any HTTPS endpoint you trust that answers
+a `GET` with your public IPv4 address as plain text (for example, a small endpoint on your own infrastructure). At the
+start of the build the builder asks it for Packer's address and allows SSH from that one address (`/32`) only:
+
+```hcl
+source "pantech" "web" {
+  # ...
+  source_ip_lookup_url = "https://ip.example.com/"
+}
+```
+
+The answer must be a single public IPv4 address; private, loopback, link-local and IPv6 answers, redirects and non-HTTPS URLs are
+refused, and the lookup times out after 15 seconds. Use this only where Packer's outbound address is the one the
+build server will see (it is not, for example, behind a proxy that sends requests out from several addresses).
+
+**3. Allow SSH from anywhere (not recommended).** Only if neither of the above is possible, opt in explicitly:
+
+```hcl
+source "pantech" "web" {
+  # ...
+  # Not recommended: the build server can be reached, and attacked, from any address while it builds.
+  temporary_security_group_allow_any = true
+}
+```
+
+Packer then prints a warning on every build. Prefer option 1 or 2, or bring your own group with `security_group_id`.
+
+### Builds in a VPC subnet
+
+With `subnet_id`, the builder adds a temporary allow rule for SSH from `temporary_security_group_source_cidrs` to the
+subnet's firewall, using the lowest free rule number so it is evaluated first, and attaches a temporary public IP. It
+never opens a subnet to `0.0.0.0/0`: without explicit ranges no rule is added, and the subnet's firewall must already
+allow SSH from Packer. With `use_private_ip`, Packer connects to the private address (from inside the VPC, or through
+`ssh_bastion_host`).
 
 ## Before you save an image
 

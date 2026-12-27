@@ -109,6 +109,8 @@ func TestConfigInvalid(t *testing.T) {
 		"too many cidrs":         {with(baseConfig(), "temporary_security_group_source_cidrs", strings.Split(strings.Repeat("10.0.0.1,", 11)[:99], ",")), "at most"},
 		"world open subnet":      {with(baseConfig(), "subnet_id", "subnet_1", "temporary_security_group_source_cidrs", []string{"0.0.0.0/0"}), "whole subnet"},
 		"lookup url http":        {with(baseConfig(), "source_ip_lookup_url", "http://example.invalid/ip"), "https"},
+		"no source range":        {with(baseConfig(), "temporary_security_group_source_cidrs", nil), "refusing to open SSH"},
+		"world open standard":    {with(baseConfig(), "temporary_security_group_source_cidrs", []string{"0.0.0.0/0"}), "contains 0.0.0.0/0"},
 		"network without subnet": {with(baseConfig(), "network_id", "net_1"), "needs subnet_id"},
 		"private ip standard":    {with(baseConfig(), "use_private_ip", true), "needs subnet_id"},
 		"sg with subnet":         {with(baseConfig(), "subnet_id", "subnet_1", "security_group_id", "sg_1"), "standard servers only"},
@@ -137,13 +139,85 @@ func TestConfigInvalid(t *testing.T) {
 	}
 }
 
-func TestConfigWarnsWhenSSHOpenToAnywhere(t *testing.T) {
+// Without a source range a standard server's build refuses to start, and
+// the refusal says how to fix it, safest option first.
+func TestConfigRefusesSSHOpenToAnywhere(t *testing.T) {
 	var c Config
-	warns, err := c.Prepare(with(baseConfig(), "temporary_security_group_source_cidrs", nil))
+	_, err := c.Prepare(with(baseConfig(), "temporary_security_group_source_cidrs", nil))
+	if err == nil {
+		t.Fatal("a build with SSH open to anywhere was accepted")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "neither temporary_security_group_source_cidrs nor source_ip_lookup_url is set") {
+		t.Fatalf("refusal %q does not say what is missing", msg)
+	}
+	msg = msg[strings.Index(msg, "Fix it"):]
+	fixes := []string{"(1) set temporary_security_group_source_cidrs", `= ["203.0.113.10/32"]`, "(2) set source_ip_lookup_url",
+		"(3) only if neither is possible, set temporary_security_group_allow_any = true", "not recommended"}
+	last := -1
+	for _, fix := range fixes {
+		i := strings.Index(msg, fix)
+		if i < 0 {
+			t.Fatalf("refusal %q lacks %q", msg, fix)
+		}
+		if i < last {
+			t.Fatalf("refusal %q does not list the fixes safest first", msg)
+		}
+		last = i
+	}
+}
+
+// Only the temporary security group of a standard server is guarded: the
+// user's own group, a skipped group, a subnet (no rule without explicit
+// ranges) and no communicator open nothing to anywhere.
+func TestConfigAllowsNoSourceRangeWhereNothingIsOpened(t *testing.T) {
+	for name, cfg := range map[string]map[string]any{
+		"own group":     with(baseConfig(), "temporary_security_group_source_cidrs", nil, "security_group_id", "sg_1"),
+		"skipped group": with(baseConfig(), "temporary_security_group_source_cidrs", nil, "skip_temporary_security_group", true),
+		"subnet":        with(baseConfig(), "temporary_security_group_source_cidrs", nil, "subnet_id", "subnet_1"),
+		"no ssh":        with(baseConfig(), "temporary_security_group_source_cidrs", nil, "communicator", "none"),
+		"lookup url":    with(baseConfig(), "temporary_security_group_source_cidrs", nil, "source_ip_lookup_url", "https://example.invalid/ip"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			var c Config
+			warns, err := c.Prepare(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range warns {
+				if strings.Contains(w, "0.0.0.0/0") {
+					t.Fatalf("warning %q", w)
+				}
+			}
+		})
+	}
+}
+
+func TestConfigAllowAnyOpensWithAWarning(t *testing.T) {
+	for name, cfg := range map[string]map[string]any{
+		"no range":      with(baseConfig(), "temporary_security_group_source_cidrs", nil, "temporary_security_group_allow_any", true),
+		"listed anyway": with(baseConfig(), "temporary_security_group_source_cidrs", []string{"0.0.0.0/0"}, "temporary_security_group_allow_any", true),
+	} {
+		t.Run(name, func(t *testing.T) {
+			var c Config
+			warns, err := c.Prepare(cfg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(warns) != 1 || !strings.Contains(warns[0], "0.0.0.0/0") || !strings.Contains(warns[0], "temporary_security_group_allow_any") {
+				t.Fatalf("warnings = %v", warns)
+			}
+		})
+	}
+}
+
+func TestConfigAllowAnyWithARangeHasNoEffect(t *testing.T) {
+	var c Config
+	warns, err := c.Prepare(with(baseConfig(), "temporary_security_group_allow_any", true))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(warns) != 1 || !strings.Contains(warns[0], "0.0.0.0/0") {
+	if len(warns) != 1 || !strings.Contains(warns[0], "no effect") {
 		t.Fatalf("warnings = %v", warns)
 	}
 }
@@ -228,14 +302,46 @@ func TestSourceIPLookup(t *testing.T) {
 }
 
 func TestSourceCIDRsDefaultIsWorldButNotExplicit(t *testing.T) {
-	cfg := &Config{}
+	// A subnet build without ranges: the anywhere default is never applied
+	// as a rule there (stepSubnetFirewall needs explicit ranges).
+	cfg := &Config{SubnetID: "subnet_1"}
 	cfg.Comm.Type = "ssh"
 	state := new(multistep.BasicStateBag)
 	state.Put(stateConfig, cfg)
 	state.Put(stateUI, packersdk.TestUi(t))
-	(&stepSourceCIDRs{}).Run(context.Background(), state)
+	if action := (&stepSourceCIDRs{}).Run(context.Background(), state); action != multistep.ActionContinue {
+		t.Fatalf("action = %v", action)
+	}
 	if got := state.Get(stateSourceCIDRs).([]string); got[0] != "0.0.0.0/0" || state.Get(stateSourceExplicit).(bool) {
 		t.Fatalf("cidrs = %v explicit = %v", got, state.Get(stateSourceExplicit))
+	}
+}
+
+// Even if Prepare were bypassed, the step refuses to open a temporary
+// security group to anywhere without temporary_security_group_allow_any.
+func TestSourceCIDRsRefusesAnywhereForTheTemporaryGroup(t *testing.T) {
+	for _, allowAny := range []bool{false, true} {
+		cfg := &Config{TemporarySecurityGroupAllowAny: allowAny}
+		cfg.Comm.Type = "ssh"
+		state := new(multistep.BasicStateBag)
+		state.Put(stateConfig, cfg)
+		state.Put(stateUI, packersdk.TestUi(t))
+		action := (&stepSourceCIDRs{}).Run(context.Background(), state)
+		if !allowAny {
+			if action != multistep.ActionHalt {
+				t.Fatalf("allow_any=false: action = %v", action)
+			}
+			if err, _ := state.Get(stateError).(error); err == nil || !strings.Contains(err.Error(), "refusing to open SSH") {
+				t.Fatalf("allow_any=false: error = %v", state.Get(stateError))
+			}
+			if state.Get(stateSourceCIDRs) != nil {
+				t.Fatal("allow_any=false: source ranges were set")
+			}
+			continue
+		}
+		if action != multistep.ActionContinue || state.Get(stateSourceCIDRs).([]string)[0] != "0.0.0.0/0" {
+			t.Fatalf("allow_any=true: action = %v cidrs = %v", action, state.Get(stateSourceCIDRs))
+		}
 	}
 }
 

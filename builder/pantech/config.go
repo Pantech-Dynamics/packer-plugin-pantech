@@ -98,9 +98,11 @@ type Config struct {
 	// IPv4 ranges allowed to reach the build server's SSH port, such as
 	// `["203.0.113.10/32"]`. Used for the temporary security group and the
 	// temporary subnet firewall rule. Set this to the address Packer connects
-	// from. When neither this nor `source_ip_lookup_url` is set, the
-	// temporary security group allows SSH from anywhere (`0.0.0.0/0`) for
-	// the length of the build, and no temporary subnet firewall rule is made.
+	// from: on a CI runner, its public egress address or range. For a
+	// standard server, set this or `source_ip_lookup_url`: with neither, the
+	// build refuses to start rather than open SSH to the whole internet
+	// (see `temporary_security_group_allow_any`). In a subnet, without it no
+	// temporary firewall rule is made.
 	TemporarySecurityGroupSourceCIDRs []string `mapstructure:"temporary_security_group_source_cidrs" required:"false"`
 	// An HTTPS address that answers with the caller's public IPv4 address as
 	// plain text. When set (and `temporary_security_group_source_cidrs` is
@@ -108,6 +110,15 @@ type Config struct {
 	// from that address only. Redirects are not followed and the answer must
 	// be a single public IPv4 address.
 	SourceIPLookupURL string `mapstructure:"source_ip_lookup_url" required:"false"`
+	// Let the temporary security group allow SSH from any address
+	// (`0.0.0.0/0`) for the length of the build. Not recommended: a server
+	// with SSH open to the internet is found by automated scanners within
+	// minutes and gets password and exploit attempts for as long as it is
+	// up. Needed only when neither `temporary_security_group_source_cidrs`
+	// nor `source_ip_lookup_url` can be used, or to list `0.0.0.0/0` in
+	// `temporary_security_group_source_cidrs`. Defaults to `false`: without
+	// a source range the build refuses to start.
+	TemporarySecurityGroupAllowAny bool `mapstructure:"temporary_security_group_allow_any" required:"false"`
 	// Do not create a temporary security group. The build server then uses
 	// `security_group_id`, or your organization's default group, which must
 	// allow SSH from Packer.
@@ -260,10 +271,24 @@ func (c *Config) Prepare(raws ...any) ([]string, error) {
 			warnings = append(warnings, "source_ip_lookup_url is ignored because temporary_security_group_source_cidrs is set")
 		}
 	}
-	openToWorld := len(c.TemporarySecurityGroupSourceCIDRs) == 0 && c.SourceIPLookupURL == ""
-	if openToWorld && c.SubnetID == "" && c.SecurityGroupID == "" && !c.SkipTemporarySecurityGroup && c.Comm.Type == "ssh" {
-		warnings = append(warnings, "temporary_security_group_source_cidrs is not set: the temporary security group will allow SSH "+
-			"from anywhere (0.0.0.0/0) while the image builds. Set it to Packer's address, or set source_ip_lookup_url, to narrow it.")
+	noSourceRange := len(c.TemporarySecurityGroupSourceCIDRs) == 0 && c.SourceIPLookupURL == ""
+	listsAnywhere := false
+	for _, cidr := range c.TemporarySecurityGroupSourceCIDRs {
+		listsAnywhere = listsAnywhere || cidr == "0.0.0.0/0"
+	}
+	if c.createsTemporarySecurityGroup() {
+		switch {
+		case (noSourceRange || listsAnywhere) && !c.TemporarySecurityGroupAllowAny:
+			errs = packersdk.MultiErrorAppend(errs, errSSHOpenToAnywhere(listsAnywhere))
+		case noSourceRange || listsAnywhere:
+			warnings = append(warnings, "temporary_security_group_allow_any is true: the temporary security group allows SSH "+
+				"from anywhere (0.0.0.0/0) while the image builds. Set temporary_security_group_source_cidrs or "+
+				"source_ip_lookup_url instead to allow only Packer's address.")
+		}
+	}
+	if c.TemporarySecurityGroupAllowAny && !noSourceRange && !listsAnywhere {
+		warnings = append(warnings, "temporary_security_group_allow_any has no effect: SSH is allowed only from "+
+			"temporary_security_group_source_cidrs or the address source_ip_lookup_url returns")
 	}
 	for _, cidr := range c.TemporarySecurityGroupSourceCIDRs {
 		if cidr == "0.0.0.0/0" && c.SubnetID != "" && !c.SkipTemporaryFirewallRule {
@@ -450,4 +475,28 @@ func randomHex(n int) string {
 		panic("crypto/rand failed: " + err.Error())
 	}
 	return hex.EncodeToString(b)
+}
+
+// createsTemporarySecurityGroup reports whether the build makes its own
+// security group for SSH: a standard server (no subnet) with no group of
+// the user's and the temporary group not skipped, reached over SSH.
+func (c *Config) createsTemporarySecurityGroup() bool {
+	return c.SubnetID == "" && c.SecurityGroupID == "" && !c.SkipTemporarySecurityGroup && c.Comm.Type == "ssh"
+}
+
+// errSSHOpenToAnywhere is the refusal for a build that would open SSH to
+// every address. It says how to fix it, safest option first.
+func errSSHOpenToAnywhere(listed bool) error {
+	what := "neither temporary_security_group_source_cidrs nor source_ip_lookup_url is set"
+	if listed {
+		what = "temporary_security_group_source_cidrs contains 0.0.0.0/0"
+	}
+	return errors.New("refusing to open SSH on the build server to the whole internet: " + what + ". " +
+		"Fix it with one of these, safest first: " +
+		"(1) set temporary_security_group_source_cidrs to the public IPv4 address Packer connects from, " +
+		`for example temporary_security_group_source_cidrs = ["203.0.113.10/32"]; ` +
+		"(2) set source_ip_lookup_url to an HTTPS address that answers with your public IPv4 address as plain text, " +
+		"and the builder allows that address only; " +
+		"(3) only if neither is possible, set temporary_security_group_allow_any = true (not recommended: " +
+		"the server can be reached and attacked from anywhere while it builds)")
 }

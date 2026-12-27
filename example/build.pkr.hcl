@@ -35,6 +35,8 @@ source "pantech" "web" {
   ssh_username = "ubuntu"
   image_name   = "web-${local.stamp}"
 
+  # SSH is allowed from this address only. Without it (or source_ip_lookup_url)
+  # the build refuses to start rather than open SSH to the whole internet.
   temporary_security_group_source_cidrs = ["${var.my_ip}/32"]
   ssh_clear_authorized_keys             = true
 

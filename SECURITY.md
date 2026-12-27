@@ -30,8 +30,10 @@ Security fixes are made in the latest release.
   removed from your account at the end of the build. The private key is never written to disk unless you run Packer
   with `-debug`. Set `ssh_clear_authorized_keys = true` to remove the build key from the image.
 - **Network exposure.** Standard build servers get a temporary security group that allows SSH from
-  `temporary_security_group_source_cidrs` only (or from anywhere, with a warning, when no range is set). Builds in a
-  VPC subnet never open the subnet to `0.0.0.0/0`.
+  `temporary_security_group_source_cidrs`, or from the one address `source_ip_lookup_url` returns, only. With neither,
+  the build refuses to start rather than open SSH to the whole internet; that needs an explicit
+  `temporary_security_group_allow_any = true`, which is not recommended. Builds in a VPC subnet never open the subnet
+  to `0.0.0.0/0`.
 - **Clean-up.** Temporary servers, public IPs, firewall rules, security groups and SSH keys are deleted when the build
   ends, fails or is cancelled. If a delete fails, Packer prints the resource id so you can remove it.
 - **Images.** An image keeps everything on the build server's disk. Remove secrets, SSH host keys and the machine id

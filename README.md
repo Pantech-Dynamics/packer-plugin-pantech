@@ -42,7 +42,8 @@ source "pantech" "web" {
   ssh_username = "ubuntu"
   image_name   = "web-${formatdate("YYYYMMDD-hhmm", timestamp())}"
 
-  # Allow SSH to the build server from your address only.
+  # Allow SSH to the build server from your address only. Required: without
+  # it (or source_ip_lookup_url) the build refuses to open SSH to everyone.
   temporary_security_group_source_cidrs = ["203.0.113.10/32"]
 }
 
